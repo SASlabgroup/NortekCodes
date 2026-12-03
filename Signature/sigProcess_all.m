@@ -35,7 +35,7 @@ plotspectra = false; % option to make a movie of all spectra
 
 dataDir = ['./'];
 
-fNameSigBase = ['S100793A019_L2_4_SS_1yr_*.mat'];
+fNameSigBase = ['S10*_SS_*.mat'];
 
 flist = dir([dataDir fNameSigBase ]);
 if length(flist) < 1, disp('*** no files, check fNameSigBase ***'), return, end
