@@ -14,11 +14,11 @@
 %       and parts of Sam Brenner signature processing suite (2018)
 %   Oct 2025: remove screening of backscatter for ice bins, 
 %       keep ice histograms and wave spectra regardless of QC
-%
+%   Dec 2026: address offset in mean pressure and AST range
+%        probably related to sound speed profile changes during CF "L2_4_SS" 2025-2026 deployment
 
 clear all
 tic
-
 
 %% Site and file info
 %site = 'S1A1'; lat = 70.48695; lon = -162.28278; doff=0.75; % CODA S1-A1, a sea spider 0.75 m off the seabed
@@ -27,11 +27,11 @@ tic
 %site = 'NORSE'; lat = 70.831946; lon = -6.399105; doff=385; % NORSE mooring, stablemoor
 %site = 'STBMup'; lat = 48.56280 ; lon = -122.76700 ; doff=45; % Rosario mooring, stablemoor
 %site = 'L1_2_SS'; lat = 70.85756519; lon = -150.6498465; doff=0.75; % a sea spider 0.75 m off the seabed
-%site = 'L3_2_SS'; lat = 70.77345129; lon = -149.4765369; doff=0.75; % a sea spider 0.75 m off the seabed (SAME AS CODA S2-A1)
 site = 'L2_4_SS'; lat = 71.00132872; lon = -150.0024359; doff=0.75; % a sea spider 0.75 m off the seabed
+%site = 'L3_2_SS'; lat = 70.77345129; lon = -149.4765369; doff=0.75; % a sea spider 0.75 m off the seabed (SAME AS CODA S2-A1)
 
-plotAST = false;  % option to plot AST
-plotspectra = false; % option to make a movie of all spectra
+plotAST = false;  % option to plot AST raw data with pressure
+plotspectra = false; % option to make a movie of all pressure and AST data, with related spectra
 
 dataDir = ['./'];
 
@@ -42,8 +42,11 @@ if length(flist) < 1, disp('*** no files, check fNameSigBase ***'), return, end
 
 %% QC criteria
 
-despike = false;  % option to despike raw AST (acoustic surface tracking) for waves and ice
+PresASToffset = 0;  % empirical (observed) offset between the pressure and the AST (should be zero, but -1.8 for L2_4_SS)
+
+despike = true;  % option to despike raw AST (acoustic surface tracking) for waves and ice
 trimvelocity = true;  % option to trim velocity profiles for ice draft... usually redundant to trim for surface reflections
+rangefactor = 0.8; % applies when trimming velocity, set above 1.0 to be more tolerant, set 0.8 to be less tolerant
 removeiceoutliers = false; % remove final ice products that are outliers
 
 mindepth = 4; % minimum depth to process
@@ -57,9 +60,9 @@ icebincenters = [0:.5:20]; % meters
 maxwaveperiod = 20; % max wave period allowed during final screening, usually 20 s
 minwaveperiod = 1; % min wave period allowed during final screening, usually 2 s
 minwaveheight = 0.1; % smallest wave height observable, usually 0.2 m
-minwaveheightfordir = 1; % smallest wave height for directional estimates, usually set to 1 m
+minwaveheightfordir = 0.5; % smallest wave height for directional estimates, usually set to 1 m
 maxtailshapeexponent = -2;  % max value for f^q in the tail (f> 0.3 Hz), theoretically -4, usually set to -3
-ast_pres_tolerance = 1; % difference alllowed between median ast and mean pressure (should be close to zero for valid waves)
+maxicewithwaves = 0.5; % ice thickness beyond which all waves assumed spurious
 
 %% initialize movie
 if plotspectra,
@@ -168,7 +171,7 @@ for fi=1:length(flist)
             v = filloutliers(v,'linear');
         end
 
-        %% wave processing, assuming [u.v] are already rotated to [east, north]
+        %% wave processing, assuming [u,v] are already rotated to [east, north]
         if length(burstInd) >= 0.9*Config.Burst_NSample
         [ Hpres, Tpres, Hig, Tig, Epres, fpres ] = Pwaves(pres, rate);
             sigBurst(bcounter).IGwaveheight = Hig;
@@ -224,7 +227,7 @@ for fi=1:length(flist)
         sigBurst(bcounter).wavespectra.check = check';
 
         %% ice stats
-        draft = sigBurst(bcounter).depth - median(ast);
+        draft = sigBurst(bcounter).depth - median(ast) - PresASToffset;
         if draft > minicethickness & draft < maxicethickness
             sigBurst(bcounter).icethickness = draft;
             sigBurst(bcounter).icehistogram.Nobs = hist( sigBurst(bcounter).depth - ast , icebincenters);
@@ -252,7 +255,7 @@ for fi=1:length(flist)
     beamangle = 25;
     %    maxrange = double(Data.Average_AltimeterPressure) * cosd(beamangle); % times series of max range
     maxrange = double(Data.Average_Pressure) * cosd(beamangle); % times series of max range
-    trimcells = ones(size(maxrange))*(z-doff) > 0.95*maxrange*ones(size(z))  | Data.Average_CorBeam1 < mincorr | ...
+    trimcells = ones(size(maxrange))*(z-doff) > rangefactor*maxrange*ones(size(z))  | Data.Average_CorBeam1 < mincorr | ...
         Data.Average_CorBeam2 < mincorr | Data.Average_CorBeam3 < mincorr | Data.Average_CorBeam4 < mincorr;
     Data.Average_VelEast(trimcells) = NaN;
     Data.Average_VelNorth(trimcells) = NaN;
@@ -324,7 +327,7 @@ for fi=1:length(flist)
                 distance = mean(ast);
                 %distance = mean( [Data.AverageIce_DistanceBeam1(AvgInd)' Data.AverageIce_DistanceBeam2(AvgInd)' ...
                 %Data.AverageIce_DistanceBeam3(AvgInd)' Data.AverageIce_DistanceBeam4(AvgInd)' ]); % if no altimeter
-                draft = sigAverage(acounter).depth - distance;
+                draft = sigAverage(acounter).depth - distance - PresASToffset;
                 if draft>minicethickness & draft<maxicethickness & isfield(Data,'AverageIce_VelSpeed')
                     sigAverage(acounter).icethickness = draft;
                     sigAverage(acounter).icespeed = mean( Data.AverageIce_VelSpeed(AvgInd) );
@@ -398,7 +401,7 @@ end
 
 %% remove waves if average ast and pressure do not match
 
-badwaves = find( [sigBurst.depth] - medianast > ast_pres_tolerance); 
+badwaves = find( [sigBurst.icethickness] > maxicewithwaves); 
 for bi = badwaves
     sigBurst(bi).sigwaveheight = NaN;
     sigBurst(bi).peakwaveperiod = NaN;
@@ -440,7 +443,7 @@ if trimvelocity
     for sa = 1:length(sigAverage)
         effectivedepth = (sigAverage(sa).depth - sigAverage(sa).icethickness);
         effectiverange = effectivedepth * cosd(beamangle); 
-        icecells = find( (z - doff ) + Config.Average_CellSize  > effectiverange );
+        icecells = find( (z - doff ) + Config.Average_CellSize  > rangefactor*effectiverange );
         sigAverage(sa).east( icecells  ) = NaN;
         sigAverage(sa).north( icecells  ) = NaN;
         sigAverage(sa).up( icecells  ) = NaN;
@@ -485,6 +488,7 @@ title(site,'interp','none')
 ax(2) = subplot(panels,1,2); % ice draft
 plot([sigBurst.time],[sigBurst.icethickness],'b-',[sigAverage.time],[sigAverage.icethickness],'g--')
 datetick
+set(gca,'YLim',[0 15])
 cb = colorbar; set(cb,'Visible','off')
 ylabel('Ice [m]')
 legend('burst','average')
@@ -534,11 +538,12 @@ for ci = 1:nc
         length(sigAverage(thisc(1)).z),length([sigAverage(thisc).time])))
     hold on
     plot([sigAverage(thisc).time],[sigAverage(thisc).depth],'k-')
+    plot([sigAverage(thisc).time],[sigAverage(thisc).depth]-[sigAverage(thisc).icethickness],'g-')
     set(gca,'YLim',[0 1.1*max([sigAverage.depth])+1])
     shading flat
     datetick
     ylabel(['z [m]'])
-    %caxis([-.5 .5])
+    %colormap(gca,bone);
     cb = colorbar; cb.Label.String = 'Backscatter [dB]';
 
     end
@@ -565,13 +570,16 @@ for si=1:length(sigBurst)
 end
 
 iceax(1) = subplot(3,1,1);
-pcolor([sigBurst.time],d,N'), hold on, shading flat
-%plot([sigBurst.time],[sigBurst.icethickness],'bo')
-datetick
-ylabel('ice thickness [m]')
-title('Burst mode')
-cb=colorbar;
-cb.Label.String = 'N observations';
+if any(~isnan(d))
+    pcolor([sigBurst.time],d,N'), hold on, shading flat
+    %plot([sigBurst.time],[sigBurst.icethickness],'bo')
+    datetick
+    ylabel('ice thickness [m]')
+    title('Burst mode')
+    cb=colorbar;
+    cb.Label.String = 'N observations';
+else
+end
 
 clear N
 d = sigAverage(1).icehistogram.bincenters;
@@ -580,13 +588,16 @@ for si=1:length(sigAverage)
 end
 
 iceax(2) = subplot(3,1,2);
-pcolor([sigAverage.time],d,N'), hold on , shading flat
-%plot([sigAverage.time],[sigAverage.icethickness],'g.')
-datetick
-ylabel('ice thickness [m]')
-title('Avg mode')
-cb=colorbar;
-cb.Label.String = 'N observations';
+if any(~isnan(d))
+    pcolor([sigAverage.time],d,N'), hold on , shading flat
+    %plot([sigAverage.time],[sigAverage.icethickness],'g.')
+    datetick
+    ylabel('ice thickness [m]')
+    title('Avg mode')
+    cb=colorbar;
+    cb.Label.String = 'N observations';
+else
+end
 
 iceax(3) = subplot(3,1,3);
 %quiver([sigAverage.time],0,[sigAverage.icespeed].*sind([sigAverage.icedir]), [sigAverage.icespeed].*cosd([sigAverage.icedir]))
@@ -604,5 +615,7 @@ savefig([site '_Signature_ice.fig'])
 
 %% use plotSWIFT (from SWIFTcodes repo) to plot more wave details
 plotSWIFT(sigBurst)
+figure(1), print('-dpng',[site '_wavestats.png'])
+figure(3), caxis([-3 1]), print('-dpng',[site '_wavespectra.png'])
 
 
